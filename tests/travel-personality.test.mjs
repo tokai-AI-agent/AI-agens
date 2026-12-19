@@ -13,7 +13,7 @@ test('4条件を順に切り替えても、共通条件を保ち、他の性格�
   for (const personality of [...personalities, personalities[0]]) {
     assert.equal(await generateTravelPlan(prompt, personality.id), '旅行プラン');
     const { url, body } = requests.at(-1);
-    assert.equal(url, '/api/agents/travel-agent/generate');
+    assert.equal(url, '/travel/generate');
     assert.deepEqual(Object.keys(body), ['messages']);
     assert.equal(body.messages.length, 1);
     assert.equal(body.messages[0].role, 'user');

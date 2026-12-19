@@ -1,4 +1,5 @@
 output.txt 
+data/research/
 node_modules 
 dist 
 .mastra 

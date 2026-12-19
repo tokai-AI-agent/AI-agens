@@ -8,7 +8,8 @@ import {
 } from './travel-instructions';
 
 // 性格によってモデルを変更しない。
-const model = google('gemini-3.1-flash-lite');
+export const travelModelName = 'gemini-3.1-flash-lite';
+const model = google(travelModelName);
 
 export const travelAgent = new Agent({
   id: 'travel-agent',

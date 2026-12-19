@@ -5,6 +5,10 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
+      '/travel': {
+        target: 'http://localhost:4111',
+        changeOrigin: true,
+      },
       '/api': {
         target: 'http://localhost:4111',
         changeOrigin: true,

@@ -20,7 +20,7 @@ export function buildPersonalityPrompt(prompt: string, personality: Personality)
 }
 
 export async function generateTravelPlan(prompt: string, personality: Personality): Promise<string> {
-  const response = await fetch('/api/agents/travel-agent/generate', {
+  const response = await fetch('/travel/generate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
