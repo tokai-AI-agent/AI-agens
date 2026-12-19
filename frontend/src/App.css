@@ -171,6 +171,54 @@ button {
   flex-direction: column;
 }
 
+.personality-selector {
+  margin: 0 30px 22px;
+  padding: 18px;
+  border: 1px solid #dbe4ee;
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.personality-selector h2 { margin: 0; font-size: 1rem; }
+.personality-selector p { margin: 8px 0 14px; color: #475569; font-size: 0.875rem; line-height: 1.6; }
+.personality-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+
+.personality-option {
+  --personality-color: #475569;
+  min-height: 78px;
+  padding: 14px;
+  border: 2px solid #e2e8f0;
+  border-top-color: var(--personality-color);
+  border-radius: 8px;
+  background: #f8fafc;
+  text-align: left;
+  cursor: pointer;
+}
+
+.personality-option--adventurous { --personality-color: #2563a6; }
+.personality-option--cautious { --personality-color: #187d80; }
+.personality-option--curious { --personality-color: #b75d20; }
+.personality-option strong { display: block; color: var(--personality-color); font-size: 1rem; }
+.personality-option span { display: block; margin-top: 6px; color: #475569; font-size: 0.875rem; }
+.personality-option[aria-pressed="true"] { border-color: var(--personality-color); background: #eff6ff; box-shadow: inset 0 0 0 1px var(--personality-color); }
+.personality-option:focus-visible, .personality-generate:focus-visible { outline: 3px solid #2563eb; outline-offset: 3px; }
+.personality-option:disabled { opacity: 0.6; cursor: wait; }
+.personality-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+.personality-footer p { flex: 1 1 240px; margin: 0; }
+.personality-generate { min-height: 44px; padding: 10px 18px; border-radius: 8px; background: #2563eb; color: #ffffff; font-size: 0.875rem; font-weight: 700; cursor: pointer; }
+.personality-generate:disabled { background: #e2e8f0; color: #475569; cursor: not-allowed; }
+.plan-personality { margin: 0; padding: 12px 18px; background: #eff6ff; color: #1e40af; font-size: 0.875rem; font-weight: 700; }
+
+@media (max-width: 1000px) {
+  .personality-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 640px) {
+  .personality-selector { margin: 0 14px 16px; padding: 14px; }
+  .personality-option { padding: 10px; }
+  .personality-generate { width: 100%; }
+}
+
 .app-header {
   min-height: 108px;
   padding: 24px 30px 18px;

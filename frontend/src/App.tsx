@@ -6,6 +6,9 @@ import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
 import markerShadow from 'leaflet/dist/images/marker-shadow.png';
 import './App.css';
+import { PersonalitySelector } from './components/PersonalitySelector';
+import { generateTravelPlan, getPersonality } from './lib/travel-agent';
+import type { Personality } from './lib/travel-agent';
 
 // Leafletのデフォルトマーカーアイコンは、画像URLを相対パスで自前解決するため
 // Viteのバンドル下では画像が見つからずピンが表示されない既知の問題がある。
@@ -38,11 +41,6 @@ type Message = {
   time: string;
 };
 
-type AgentMessage = {
-  role: 'user' | 'assistant';
-  content: string;
-};
-
 type TravelConditionInput = {
   destination: string;
   departure: string;
@@ -54,9 +52,10 @@ type TravelConditionInput = {
 
 type PlanTab = 'schedule' | 'map' | 'tips';
 type MobileTab = 'chat' | 'plan' | 'map';
-type IntakeStep = 'destination' | 'departure' | 'schedule' | 'budget' | 'purpose' | 'ready';
+type IntakeStep = 'destination' | 'departure' | 'schedule' | 'budget' | 'people' | 'purpose' | 'ready';
 // 入力ミスを直すために、後から編集できる条件フィールド。
-type EditableField = 'destination' | 'departure' | 'schedule' | 'budget' | 'purposes';
+type EditableField = 'destination' | 'departure' | 'schedule' | 'budget' | 'people' | 'purposes';
+type TextConditionField = 'destination' | 'departure' | 'budget' | 'people';
 
 const purposeOptions = [
   { label: '観光', icon: '🏛' },
@@ -90,7 +89,7 @@ const initialConditions: TravelConditionInput = {
   departure: '',
   schedule: '',
   budget: '',
-  people: '指定なし',
+  people: '',
   purposes: [],
 };
 
@@ -99,6 +98,7 @@ const intakePrompts: Record<IntakeStep, string> = {
   departure: 'ありがとうございます！次に、どこから出発しますか？出発地点を教えてください！',
   schedule: 'いいですね！次に日程を教えてください！',
   budget: 'では次は予算を教えてください！',
+  people: '旅行は何人で行きますか？「2人」「大人2人・子ども1人」のように教えてください！',
   purpose: '旅行の目的は何ですか？下の選択肢から選んでください。特にこだわりがなければ、選ばずにそのままプランを作成することもできます（おまかせ）。',
   ready: '条件がそろいました！内容を確認して、プラン生成ボタンを押してください。',
 };
@@ -108,6 +108,7 @@ const intakeStepLabels: Record<IntakeStep, string> = {
   departure: '出発地点',
   schedule: '日程',
   budget: '予算',
+  people: '人数',
   purpose: '目的',
   ready: '生成準備',
 };
@@ -118,6 +119,7 @@ const editableFieldLabels: Record<EditableField, string> = {
   departure: '出発地点',
   schedule: '日程',
   budget: '予算',
+  people: '人数',
   purposes: '目的',
 };
 
@@ -138,7 +140,7 @@ function buildPlanPrompt(conditions: TravelConditionInput, extraRequest?: string
 - 予算: ${conditions.budget}
 - 人数: ${conditions.people}
 - 目的: ${formatPurposes(conditions.purposes)}
-${conditions.purposes.length === 0 ? '  ※目的の指定がないため、観光・グルメ・自然・名所などをバランスよく取り入れた王道のおすすめプランにしてください。' : ''}
+${conditions.purposes.length === 0 ? '  ※目的は未指定です。必須条件の範囲で活動内容を選んでください。' : ''}
 ${extraRequest ? `- 追加要望: ${extraRequest}` : ''}
 
 ## 作成してほしい内容
@@ -148,7 +150,7 @@ ${extraRequest ? `- 追加要望: ${extraRequest}` : ''}
 - 各行先への一言コメント
 - 食事や移動の提案
 - 予算に関する目安
-- 旅行期間（${conditions.schedule}）にちょうど開催されるイベント（花火大会・祭り・期間限定の催し・ライトアップなど）があれば、開催日のモデルプランに組み込む
+- 旅行期間（${conditions.schedule}）内のイベントは候補として検討し、採用するかは旅行条件に応じて決める
 - 注意点
 - 参考にした情報
 - 検索結果に画像URLがある場合は、各行程の行に画像URLを付ける
@@ -156,39 +158,18 @@ ${extraRequest ? `- 追加要望: ${extraRequest}` : ''}
 ## 出力ルール
 - モデルプランは出発地点（${conditions.departure}）からの移動を起点に組み立ててください。1日目の最初は出発地点から行先までの移動（出発時刻・交通手段・所要時間の目安）にし、最終日の最後は行先から出発地点へ戻る移動で締めくくってください。
 - 出発地点から行先までのアクセス（新幹線・飛行機・車・在来線など）と所要時間・料金目安を「移動・注意点」に必ず記載してください。
-- モデルプランは「- 09:00 - 行先名：一言コメント / 滞在目安：... / 移動：... / 住所：... / 画像URL：https://...」の形式で、1日あたり6〜9件書いてください。
+- 毎回新しくWeb検索し、今回の旅行条件と、指定されていれば性格に基づいて旅行プランを1件作成してください。以前の生成結果は使わないでください。
+- モデルプランは「- HH:MM - 行動名：一言コメント / 終了：HH:MM / 種別：... / 費用：... / 根拠：検索結果のURLまたは不明」の形式で、日付ごとに記載してください。必要に応じて滞在目安・移動・住所・画像URLを追加してください。訪問件数や休憩時間は固定せず、条件に応じて決めてください。移動は出発地・到着地・手段・所要時間を示す独立した行にしてください。
 - 一言コメントは、その場所で何が楽しめるか、またはなぜ条件に合うかを短く書いてください。
-- 各観光地・飲食店の行には、検索結果から取得した正確な住所を「/ 住所：◯◯」の形式で必ず付けてください（地図のピンを正しい場所に立てるために使います）。例: - 09:00 - 龍安寺：石庭が有名 / 滞在目安：60分 / 移動：徒歩5分 / 住所：京都府京都市右京区龍安寺御陵ノ下町13 / 画像URL：https://...
+- 各観光地・飲食店の行には、検索結果から取得した正確な住所を「/ 住所：◯◯」の形式で必ず付けてください。
 - 住所が検索結果で確認できない場合は「/ 住所：不明」とし、推測で住所を作らないでください。
 - 移動・出発・到着の行には住所を付けないでください。
 - 画像は検索結果に含まれる実在URLだけを使い、架空URLは作らないでください。画像だけをまとめた章は作らず、該当する観光地・行先の行に付けてください。
-- 1日目の最初の観光地には、行先を代表する有名な観光名所を選び、可能な限り画像URLを付けてください。この画像はプランのヘッダー背景にも使います。
-- イベント（花火大会・祭り・期間限定の催しなど）は、tavily-searchツールで「${conditions.destination} イベント 祭り 花火大会」などを検索し、開催日が明記され、その開催日が旅行期間（${conditions.schedule}）内に収まるものだけを入れてください。開催日・開催時刻・開催年を推測で作らず、年が一致しない・期間に重ならない・開催日が確認できないイベントは入れないでください。
-- イベントを入れる場合は、他のスポットと同じ「- HH:MM - {イベント名}：一言コメント / 滞在目安：... / 住所：... / 画像URL：https://...」の形式で、開催日にあたる日の適切な時刻（花火大会・夜祭りなどは夜）に差し込んでください。該当するイベントが見つからない場合は、無理に入れず通常どおりのプランにしてください。
+- 最初の観光地を有名名所に固定する必要はありません。旅行条件に応じて選んでください。
+- イベント（花火大会・祭り・期間限定の催しなど）は、tavily-searchツールで旅行の年・月と目的地を含めて検索し、開催日が明記され、その開催日が旅行期間（${conditions.schedule}）内に収まるものだけを入れてください。開催日・開催時刻・開催年を推測で作らず、年が一致しない・期間に重ならない・開催日が確認できないイベントは入れないでください。
+- イベントを選ぶ場合も、他の行動と同じ共通形式で開始・終了時刻と根拠を記載し、開催日時と整合させてください。イベントの採用は必須ではありません。
 
 プランは、ユーザーが画面上で読みやすいようにMarkdown形式で日本語で出力してください。`;
-}
-
-async function callAgent(messages: AgentMessage[]): Promise<string> {
-  const response = await fetch('/api/agents/travel-agent/generate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages }),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`HTTP ${response.status}${errorText ? `\n${errorText}` : ''}`);
-  }
-
-  const data = await response.json();
-  return (
-    data.text ??
-    data.object?.text ??
-    data.content ??
-    data.message ??
-    JSON.stringify(data, null, 2)
-  );
 }
 
 function summarizeConditions(conditions: TravelConditionInput) {
@@ -210,6 +191,7 @@ type SavedPlan = {
   planText: string;
   conditions: TravelConditionInput;
   savedAt: string;
+  personality?: Personality;
 };
 
 // localStorageのキー。アプリ固有の接頭辞を付けて他データと衝突しないようにする。
@@ -412,6 +394,8 @@ function DateRangeCalendar({ onConfirm }: { onConfirm: (label: string) => void }
 }
 
 export default function App() {
+  const [personality, setPersonality] = useState<Personality>('none');
+  const [generatedPersonality, setGeneratedPersonality] = useState<Personality>('none');
   const [conditions, setConditions] = useState<TravelConditionInput>(initialConditions);
   const [intakeStep, setIntakeStep] = useState<IntakeStep>('destination');
   const [planGenerated, setPlanGenerated] = useState(false);
@@ -443,13 +427,14 @@ export default function App() {
     persistSavedPlans(savedPlans);
   }, [savedPlans]);
 
-  // 目的（purposes）は任意。目的地・出発地点・日程・予算がそろえば、目的未選択でも生成できる。
+  // 目的（purposes）は任意。目的地・出発地点・日程・予算・人数がそろえば、目的未選択でも生成できる。
   const canGenerate = useMemo(
     () =>
       conditions.destination.trim() &&
       conditions.departure.trim() &&
       conditions.schedule.trim() &&
       conditions.budget.trim() &&
+      conditions.people.trim() &&
       !isGenerating,
     [conditions, isGenerating],
   );
@@ -502,9 +487,9 @@ export default function App() {
 
   const cancelEditField = () => setEditingField(null);
 
-  // 目的地・出発地点・予算（自由入力の項目）の編集を確定する。
+  // 目的地・出発地点・予算・人数（自由入力の項目）の編集を確定する。
   // intakeStepを動かさないので、後続のステップで入力済みの内容は消えない。
-  const saveTextField = (field: 'destination' | 'departure' | 'budget', value: string) => {
+  const saveTextField = (field: TextConditionField, value: string) => {
     const trimmed = value.trim();
     if (!trimmed) {
       setErrorMessage(`${editableFieldLabels[field]}を入力してください。`);
@@ -552,6 +537,7 @@ export default function App() {
       // 復元時に条件チップ等も再現できるよう、入力条件のスナップショットを一緒に保存する。
       conditions,
       savedAt: new Date().toISOString(),
+      personality: generatedPersonality,
     };
     // 新しいものを先頭に積む（最近保存した順で一覧表示するため）。
     setSavedPlans(prev => [newPlan, ...prev]);
@@ -560,6 +546,10 @@ export default function App() {
 
   // 保存済みプランを画面に復元する。条件・本文・タブ表示をまとめて元に戻す。
   const handleLoadPlan = (plan: SavedPlan) => {
+    if (isGenerating) return;
+    const restoredPersonality = getPersonality(plan.personality).id;
+    setPersonality(restoredPersonality);
+    setGeneratedPersonality(restoredPersonality);
     setConditions(plan.conditions);
     setPlanText(plan.planText);
     setPlanGenerated(true);
@@ -581,6 +571,9 @@ export default function App() {
   // プラン生成後は入力欄が「追加要望」モードに切り替わり新規プランを作れないため、
   // ここで会話・条件・生成結果をすべて初期状態へ戻す。保存済みプランは消さない。
   const startNewChat = () => {
+    if (isGenerating) return;
+    setPersonality('none');
+    setGeneratedPersonality('none');
     setConditions(initialConditions);
     setIntakeStep('destination');
     setPlanGenerated(false);
@@ -597,8 +590,9 @@ export default function App() {
   };
 
   const generatePlan = async (extraRequest?: string) => {
+    if (isGenerating) return;
     if (!canGenerate) {
-      setErrorMessage('目的地、出発地点、日程、予算をすべて入力してください。');
+      setErrorMessage('目的地、出発地点、日程、予算、人数をすべて入力してください。');
       return;
     }
 
@@ -607,15 +601,18 @@ export default function App() {
     setIsGenerating(true);
     setPlanGenerated(false);
     setMobileTab('plan');
-    appendMessage('user', `${summarizeConditions(conditions)}${extraRequest ? `\n追加要望: ${extraRequest}` : ''}`);
+    appendMessage('user', `性格: ${getPersonality(personality).label}\n${summarizeConditions(conditions)}${extraRequest ? `\n追加要望: ${extraRequest}` : ''}`);
 
     try {
-      const text = await callAgent([{ role: 'user', content: prompt }]);
+      const text = await generateTravelPlan(prompt, personality);
       setPlanText(text);
+      setGeneratedPersonality(personality);
       setPlanGenerated(true);
-      appendMessage('ai', '条件に合わせた旅行プランを作成しました。右側のプラン表示エリアで確認できます。');
+      appendMessage('ai', `「${getPersonality(personality).label}」で旅行プランを作成しました。プラン表示エリアで確認できます。`);
     } catch (error) {
       const message = `旅行プランの作成に失敗しました: ${String(error)}`;
+      // 別の性格での生成に失敗しても、直前に成功したプランは保持する。
+      setPlanGenerated(planGenerated);
       setErrorMessage(message);
       appendMessage('ai', message);
     } finally {
@@ -661,6 +658,14 @@ export default function App() {
 
     if (intakeStep === 'budget') {
       updateCondition('budget', trimmed);
+      setIntakeStep('people');
+      setErrorMessage('');
+      appendMessage('ai', intakePrompts.people);
+      return;
+    }
+
+    if (intakeStep === 'people') {
+      updateCondition('people', trimmed);
       setIntakeStep('purpose');
       setErrorMessage('');
       appendMessage('ai', intakePrompts.purpose);
@@ -685,6 +690,18 @@ export default function App() {
       />
       <div className="workspace">
         <Header planGenerated={planGenerated} onSavePlan={handleSavePlan} />
+        <PersonalitySelector
+          value={personality}
+          generatedPersonality={planGenerated ? generatedPersonality : null}
+          isGenerating={isGenerating}
+          canGenerate={Boolean(canGenerate)}
+          onChange={value => {
+            setPersonality(value);
+            setInput('');
+            setErrorMessage('');
+          }}
+          onGenerate={() => generatePlan()}
+        />
         <MobileTabs activeTab={mobileTab} onChange={setMobileTab} />
         <main className="content-grid">
           <section className={`chat-column mobile-panel ${mobileTab === 'chat' ? 'mobile-panel--active' : ''}`}>
@@ -713,6 +730,7 @@ export default function App() {
           </section>
           <section className={`plan-column mobile-panel ${mobileTab === 'plan' ? 'mobile-panel--active' : ''}`}>
             <PlanPanel
+              personality={generatedPersonality}
               planGenerated={planGenerated}
               planText={planText}
               conditions={conditions}
@@ -907,7 +925,7 @@ function SavedPlansModal({
               <li key={plan.id} className="saved-plan-item">
                 <div className="saved-plan-info">
                   <strong>{plan.title}</strong>
-                  <span>{formatSavedAt(plan.savedAt)}</span>
+                  <span>{formatSavedAt(plan.savedAt)} · {getPersonality(plan.personality).label}</span>
                   <small>{summarizeConditions(plan.conditions).replace(/\n/g, ' / ')}</small>
                 </div>
                 <div className="saved-plan-actions">
@@ -996,7 +1014,7 @@ function ChatPanel({
   onGeneratePlan: () => void;
   onStartEdit: (field: EditableField) => void;
   onCancelEdit: () => void;
-  onSaveText: (field: 'destination' | 'departure' | 'budget', value: string) => void;
+  onSaveText: (field: TextConditionField, value: string) => void;
   onSaveSchedule: (label: string) => void;
   onEditTogglePurpose: (label: string) => void;
   onFinishPurposeEdit: () => void;
@@ -1080,7 +1098,7 @@ function ConditionForm({
   onGeneratePlan: () => void;
   onStartEdit: (field: EditableField) => void;
   onCancelEdit: () => void;
-  onSaveText: (field: 'destination' | 'departure' | 'budget', value: string) => void;
+  onSaveText: (field: TextConditionField, value: string) => void;
   onSaveSchedule: (label: string) => void;
   onEditTogglePurpose: (label: string) => void;
   onFinishPurposeEdit: () => void;
@@ -1127,6 +1145,15 @@ function ConditionForm({
           value={conditions.budget}
           active={intakeStep === 'budget'}
           field="budget"
+          editingField={editingField}
+          canEdit={!isGenerating}
+          onStartEdit={onStartEdit}
+        />
+        <ConditionSummaryItem
+          label="人数"
+          value={conditions.people}
+          active={intakeStep === 'people'}
+          field="people"
           editingField={editingField}
           canEdit={!isGenerating}
           onStartEdit={onStartEdit}
@@ -1234,7 +1261,7 @@ function ConditionSummaryItem({
   );
 }
 
-// 入力ミスを直すための編集パネル。自由入力（目的地・出発地点・予算）はテキスト欄、
+// 入力ミスを直すための編集パネル。自由入力（目的地・出発地点・予算・人数）はテキスト欄、
 // 日程はカレンダー、目的はチップで選び直せるようにする。intakeStepには触れない。
 function ConditionEditor({
   editingField,
@@ -1248,7 +1275,7 @@ function ConditionEditor({
   editingField: EditableField;
   conditions: TravelConditionInput;
   onCancelEdit: () => void;
-  onSaveText: (field: 'destination' | 'departure' | 'budget', value: string) => void;
+  onSaveText: (field: TextConditionField, value: string) => void;
   onSaveSchedule: (label: string) => void;
   onEditTogglePurpose: (label: string) => void;
   onFinishPurposeEdit: () => void;
@@ -1263,7 +1290,8 @@ function ConditionEditor({
       </div>
       {(editingField === 'destination' ||
         editingField === 'departure' ||
-        editingField === 'budget') && (
+        editingField === 'budget' ||
+        editingField === 'people') && (
         <TextConditionEditor
           key={editingField}
           label={editableFieldLabels[editingField]}
@@ -1471,6 +1499,7 @@ function ChatInput({
 }
 
 function PlanPanel({
+  personality,
   planGenerated,
   planText,
   conditions,
@@ -1479,6 +1508,7 @@ function PlanPanel({
   onTabChange,
   onGeneratePlan,
 }: {
+  personality: Personality;
   planGenerated: boolean;
   planText: string;
   conditions: TravelConditionInput;
@@ -1489,6 +1519,9 @@ function PlanPanel({
 }) {
   return (
     <div className="plan-panel">
+      {planGenerated && !isGenerating && (
+        <p className="plan-personality">生成に使用した性格：{getPersonality(personality).label}</p>
+      )}
       {isGenerating ? (
         <LoadingPlanState conditions={conditions} />
       ) : planGenerated ? (
@@ -1899,7 +1932,8 @@ function TimelineMarkdownItem({
   const imageUrlMatch = detail.match(/\s\/\s*画像URL[:：]\s*(https?:\/\/\S+)/);
   const inlineImageSrc = imageUrlMatch?.[1];
   const detailWithoutImage = imageUrlMatch ? detail.replace(imageUrlMatch[0], '') : detail;
-  const [titlePart, ...metaParts] = detailWithoutImage.split(/\s*\/\s*/);
+  // 「 / 」だけを区切りにし、根拠URL内のスラッシュは保持する。
+  const [titlePart, ...metaParts] = detailWithoutImage.split(/\s+\/\s+/);
   const [title, comment] = titlePart.split(/[:：]/);
   const displayMetaParts = metaParts.filter(part => part.trim());
   const normalizedTitle = title.trim();
